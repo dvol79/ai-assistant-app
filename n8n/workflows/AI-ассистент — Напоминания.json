@@ -1,0 +1,279 @@
+{
+ "name": "AI-ассистент — Напоминания",
+ "active": false,
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## AI-ассистент — Напоминания (опрос)\n\nРаз в минуту выбирает напоминания, которым пора (`due_at <= now()`, ещё не отправленные, у устройства есть push-токен), помечает их отправленными и шлёт push через Expo push service (`https://exp.host/--/api/v2/push/send`).\n\n- Строки помечаются сразу (`FOR UPDATE SKIP LOCKED`), поэтому два запуска подряд не отправят одно и то же дважды; ошибка доставки пишется в `last_error`, повторной отправки нет.\n- «Удалить старые» чистит историю: отправленные старше 90 дней и так и не доставленные (устройство без токена) старше суток.\n- Успешные опросы не сохраняются в Executions (Settings → Save: Off), ошибки — сохраняются.\n- Нужен credential «Postgres (n8n stack)». Таблицы — `n8n/sql/001_ai_assistant.sql`.\n\nПроверка: `SELECT id, text, due_at, sent_at, last_error FROM app.ai_assistant_reminders ORDER BY id DESC LIMIT 20;`",
+    "height": 380,
+    "width": 760,
+    "color": 5
+   },
+   "id": "note-rem",
+   "name": "Как пользоваться",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -640,
+    -360
+   ]
+  },
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "minutes",
+       "minutesInterval": 1
+      }
+     ]
+    }
+   },
+   "id": "trig-every-minute",
+   "name": "Каждую минуту",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.4,
+   "position": [
+    -640,
+    220
+   ]
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "WITH due AS (\n  SELECT r.id, r.text, r.category, r.session_id, d.expo_push_token\n  FROM app.ai_assistant_reminders r\n  JOIN app.ai_assistant_devices d ON d.device_id = r.device_id AND d.expo_push_token IS NOT NULL\n  WHERE r.sent_at IS NULL AND r.due_at <= now()\n  ORDER BY r.due_at\n  LIMIT 50\n  FOR UPDATE OF r SKIP LOCKED\n), upd AS (\n  UPDATE app.ai_assistant_reminders r\n  SET sent_at = now()\n  FROM due WHERE r.id = due.id\n)\nSELECT * FROM due",
+    "options": {}
+   },
+   "id": "pg-due",
+   "name": "Кому пора",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    -400,
+    300
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": false,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "576f3a05-0a0c-51bf-b466-ddfddf3cc79d",
+       "leftValue": "={{ !!$json.expo_push_token }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "name": "filter.operator.boolean.true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "id": "if-token",
+   "name": "Есть токен?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.4,
+   "position": [
+    -160,
+    300
+   ]
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "https://exp.host/--/api/v2/push/send",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "Content-Type",
+       "value": "application/json"
+      },
+      {
+       "name": "Accept",
+       "value": "application/json"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({\n  to: $json.expo_push_token,\n  title: '🔔 Напоминание',\n  body: $json.text,\n  channelId: 'reminders',\n  priority: 'high',\n  ttl: 3600,\n  data: {\n    type: 'reminder',\n    title: '🔔 Напоминание',\n    body: $json.text,\n    category: $json.category || 'general',\n    url: 'aiassistant://chat/' + ($json.category || 'general'),\n    reminder_id: String($json.id),\n  },\n}) }}",
+    "options": {
+     "timeout": 15000
+    }
+   },
+   "id": "http-reminder-push",
+   "name": "Отправить push",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.5,
+   "position": [
+    80,
+    300
+   ],
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": false,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "288ed809-3553-5cad-9fc4-e175c4d094ca",
+       "leftValue": "={{ !!$json.error || $json.data?.status === 'error' }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "name": "filter.operator.boolean.true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "id": "if-failed",
+   "name": "Ошибка доставки?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.4,
+   "position": [
+    320,
+    300
+   ]
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "UPDATE app.ai_assistant_reminders SET last_error = $1 WHERE id = $2",
+    "options": {
+     "queryReplacement": "={{ [String(($json.error && ($json.error.message || $json.error)) || JSON.stringify($json.data || {})).slice(0, 1000), $('Кому пора').item.json.id] }}"
+    }
+   },
+   "id": "pg-log-error",
+   "name": "Записать ошибку",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    560,
+    420
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "DELETE FROM app.ai_assistant_reminders\nWHERE (sent_at IS NOT NULL AND sent_at < now() - interval '90 days')\n   OR (sent_at IS NULL AND due_at < now() - interval '1 day')",
+    "options": {}
+   },
+   "id": "pg-clean",
+   "name": "Удалить старые",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    -400,
+    560
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  }
+ ],
+ "connections": {
+  "Каждую минуту": {
+   "main": [
+    [
+     {
+      "node": "Кому пора",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Удалить старые",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Кому пора": {
+   "main": [
+    [
+     {
+      "node": "Есть токен?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Есть токен?": {
+   "main": [
+    [
+     {
+      "node": "Отправить push",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Отправить push": {
+   "main": [
+    [
+     {
+      "node": "Ошибка доставки?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ошибка доставки?": {
+   "main": [
+    [
+     {
+      "node": "Записать ошибку",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "saveDataSuccessExecution": "none",
+  "saveDataErrorExecution": "all"
+ },
+ "pinData": {}
+}

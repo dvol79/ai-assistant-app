@@ -1,0 +1,260 @@
+{
+ "name": "AI-ассистент — Регистрация push-токена",
+ "active": false,
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## AI-ассистент — регистрация push-токена\n\nПриложение при каждом запуске → `POST /webhook/ai-assistant-push-register` (тот же Header Auth «AI-ассистент (Bearer)»).\n\n**Тело:** `{\"device_id\": \"...\", \"expo_push_token\": \"ExponentPushToken[...]\", \"device_push_token\": \"<FCM-токен, необязательно>\", \"platform\": \"android\", \"app_version\": \"1.0.0\", \"timezone\": \"Europe/Moscow\", \"locale\": \"ru-RU\"}`\n**Ответ:** `{\"ok\": true}` либо `400 {\"ok\": false, \"error\": \"...\"}`.\n\n«Сохранить устройство» делает upsert в `app.ai_assistant_devices` (Postgres credential «Postgres (n8n stack)»). Токен — Expo push token (`getExpoPushTokenAsync`); workflow «Напоминания» и «Тест push» шлют на него через `https://exp.host/--/api/v2/push/send`.",
+    "height": 360,
+    "width": 760,
+    "color": 5
+   },
+   "id": "note-reg",
+   "name": "Как пользоваться",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -640,
+    -360
+   ]
+  },
+  {
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "ai-assistant-push-register",
+    "authentication": "headerAuth",
+    "responseMode": "responseNode",
+    "options": {}
+   },
+   "id": "wh-reg",
+   "name": "Регистрация",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2.2,
+   "position": [
+    -640,
+    200
+   ],
+   "webhookId": "45e6e516-bd09-5cce-a337-2f9a99d405ed",
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "REPLACE_WITH_ASSISTANT_TOKEN_CREDENTIAL_ID",
+     "name": "AI-ассистент (Bearer)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": false,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "5f92be5b-3a2e-5c2f-9bc0-c5eeca8afb4a",
+       "leftValue": "={{ ($json.body.device_id || '').length > 0 && /^ExponentPushToken\\[/.test($json.body.expo_push_token || '') }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "name": "filter.operator.boolean.true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "id": "if-reg",
+   "name": "Поля заполнены?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.4,
+   "position": [
+    -400,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "INSERT INTO app.ai_assistant_devices AS d\n  (device_id, expo_push_token, device_push_token, platform, app_version, timezone, locale)\nVALUES ($1, $2, $3, $4, $5, $6, $7)\nON CONFLICT (device_id) DO UPDATE SET\n  expo_push_token = EXCLUDED.expo_push_token,\n  device_push_token = COALESCE(EXCLUDED.device_push_token, d.device_push_token),\n  platform = COALESCE(EXCLUDED.platform, d.platform),\n  app_version = COALESCE(EXCLUDED.app_version, d.app_version),\n  timezone = COALESCE(EXCLUDED.timezone, d.timezone),\n  locale = COALESCE(EXCLUDED.locale, d.locale),\n  last_seen_at = now()",
+    "options": {
+     "queryReplacement": "={{ [$json.body.device_id, $json.body.expo_push_token, $json.body.device_push_token || null, $json.body.platform || null, $json.body.app_version || null, $json.body.timezone || null, $json.body.locale || null] }}"
+    }
+   },
+   "id": "pg-save-device",
+   "name": "Сохранить устройство",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    -160,
+    260
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "d487cbde-ab82-58fd-8ecc-27ab97cf4b1d",
+       "name": "ok",
+       "value": true,
+       "type": "boolean"
+      },
+      {
+       "id": "5541c77c-066b-5774-942f-6ab4f5be41e1",
+       "name": "device_id",
+       "value": "={{ $json.body?.device_id || $('Регистрация').first().json.body.device_id }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-ok",
+   "name": "Готово",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    80,
+    260
+   ]
+  },
+  {
+   "parameters": {
+    "respondWith": "firstIncomingItem",
+    "options": {}
+   },
+   "id": "resp-ok",
+   "name": "Ответ",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.4,
+   "position": [
+    320,
+    260
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "78a765a5-b8c2-5d76-a367-f5e5b2fe8e21",
+       "name": "ok",
+       "value": false,
+       "type": "boolean"
+      },
+      {
+       "id": "1b9e23d8-88e6-5c6d-95e1-bb36e507f47d",
+       "name": "error",
+       "value": "Нужны device_id и expo_push_token вида ExponentPushToken[...]",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-bad",
+   "name": "Ошибка 400",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    -160,
+    -40
+   ]
+  },
+  {
+   "parameters": {
+    "respondWith": "firstIncomingItem",
+    "options": {
+     "responseCode": 400
+    }
+   },
+   "id": "resp-bad",
+   "name": "Ответ 400",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.4,
+   "position": [
+    80,
+    -40
+   ]
+  }
+ ],
+ "connections": {
+  "Регистрация": {
+   "main": [
+    [
+     {
+      "node": "Поля заполнены?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Поля заполнены?": {
+   "main": [
+    [
+     {
+      "node": "Сохранить устройство",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Ошибка 400",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сохранить устройство": {
+   "main": [
+    [
+     {
+      "node": "Готово",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Готово": {
+   "main": [
+    [
+     {
+      "node": "Ответ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ошибка 400": {
+   "main": [
+    [
+     {
+      "node": "Ответ 400",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "pinData": {}
+}

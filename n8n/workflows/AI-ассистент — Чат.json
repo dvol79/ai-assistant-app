@@ -1,0 +1,1153 @@
+{
+ "name": "AI-ассистент — Чат",
+ "active": false,
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## AI-ассистент — чат\n\nПриложение → `POST /webhook/ai-assistant-chat`, Header Auth `Authorization: Bearer <токен>` (credential «AI-ассистент (Bearer)»).\n\n**Тело:** `{\"message\": \"...\", \"session_id\": \"ai-assistant:<категория>:<id диалога>\", \"category\": \"health | family | finances | growth | leisure | home\", \"client\": {\"device_id\", \"now\", \"timezone\", \"platform\", \"locale\"}}`\n**Ответ:** `{\"output\": \"...\", \"category\": \"...\", \"reminders_created\": [{\"text\", \"due_at\"}]}`. Пустое `message` → `{\"pong\": true}` (так приложение проверяет связь в настройках).\n\n**Как это работает**\n1. «Запрос» нормализует поля (пустой `session_id` заменяется запасным ключом памяти).\n2. «Просит напомнить?» — если в сообщении есть «напомн…», «Извлечь напоминания» (LLM, temperature 0) достаёт `{text, due_at}`, «Разобрать напоминания» отбрасывает мусор, «Сохранить напоминания» пишет их в `app.ai_assistant_reminders`. Ошибки этой ветки не блокируют ответ (Continue on error).\n3. «Категория» выбирает профиль: общие правила — в ноде «Контекст», профиль категории — в нодах «Категория: …». Неизвестная категория → выход Fallback → «Категория: Общий».\n4. «Ответ ассистента» — AI Agent (без инструментов) + LiteLLM + Postgres Chat Memory (ключ = `session_id`, последние 20 обменов).\n5. «Ответ вебхуку».\n\n**Credentials после импорта:** «AI-ассистент (Bearer)» — Header Auth (Authorization: Bearer <токен, тот же что в настройках приложения>); «LiteLLM (n8n stack)» — OpenAI, Base URL `http://litellm:4000`; «Postgres (n8n stack)» — host `postgres`, база `n8n`. Таблицы — `n8n/sql/001_ai_assistant.sql`.\n\n**Новая категория** = правило в «Категория» + нода «Категория: …» + запись в `src/categories.ts` приложения (тест `categories.test.ts` сверяет списки).",
+    "height": 640,
+    "width": 960,
+    "color": 5
+   },
+   "id": "note-chat",
+   "name": "Как пользоваться",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -900,
+    -460
+   ]
+  },
+  {
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "ai-assistant-chat",
+    "authentication": "headerAuth",
+    "responseMode": "responseNode",
+    "options": {}
+   },
+   "id": "wh-chat",
+   "name": "Сообщение",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2.2,
+   "position": [
+    -680,
+    260
+   ],
+   "webhookId": "048f056b-ba00-516c-a403-f9844a48f1d9",
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "REPLACE_WITH_ASSISTANT_TOKEN_CREDENTIAL_ID",
+     "name": "AI-ассистент (Bearer)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "a369e912-d73e-5292-b320-408d3a344018",
+       "name": "message",
+       "value": "={{ ($json.body.message || '').toString().trim() }}",
+       "type": "string"
+      },
+      {
+       "id": "815628a3-9ea0-52d6-9232-cb8a50ec9998",
+       "name": "session_id",
+       "value": "={{ $json.body.session_id || ('ai-assistant:' + ($json.body.category || 'general') + ':' + ($json.body.client?.device_id || 'unknown')) }}",
+       "type": "string"
+      },
+      {
+       "id": "c18ccb5a-5aab-52da-8bb8-c177ce8239df",
+       "name": "category",
+       "value": "={{ ($json.body.category || 'general').toString() }}",
+       "type": "string"
+      },
+      {
+       "id": "f0b28f01-735e-593f-b0fc-7f61178d5a4f",
+       "name": "device_id",
+       "value": "={{ ($json.body.client?.device_id || '').toString() }}",
+       "type": "string"
+      },
+      {
+       "id": "9615a6ad-5f1a-5f5e-85d2-71728a47f0fe",
+       "name": "now",
+       "value": "={{ $json.body.client?.now || $now.toISO() }}",
+       "type": "string"
+      },
+      {
+       "id": "e78d4843-7eba-56e2-8da1-10034e71db88",
+       "name": "timezone",
+       "value": "={{ $json.body.client?.timezone || 'UTC' }}",
+       "type": "string"
+      },
+      {
+       "id": "8d3014b2-2cda-50e5-93be-decdea4a3c5b",
+       "name": "now_weekday",
+       "value": "={{ (() => { const d = DateTime.fromISO($json.body.client?.now || $now.toISO()); return d.isValid ? d.setLocale('ru').toFormat('cccc') : ''; })() }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-request",
+   "name": "Запрос",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    -440,
+    260
+   ]
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": false,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "4070e614-dc6e-5b7c-8873-9d216ee8e056",
+       "leftValue": "={{ $json.message.length === 0 }}",
+       "rightValue": "",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "name": "filter.operator.boolean.true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "id": "if-empty",
+   "name": "Пустое сообщение?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.4,
+   "position": [
+    -200,
+    260
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "2e677138-f17d-54ea-9a18-b4867ccfe7b1",
+       "name": "pong",
+       "value": true,
+       "type": "boolean"
+      },
+      {
+       "id": "40b6471e-096d-5e0d-8798-3e3ac085a411",
+       "name": "category",
+       "value": "={{ $json.category }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-pong",
+   "name": "Понг",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    40,
+    20
+   ]
+  },
+  {
+   "parameters": {
+    "respondWith": "firstIncomingItem",
+    "options": {}
+   },
+   "id": "resp-pong",
+   "name": "Ответ: понг",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.4,
+   "position": [
+    280,
+    20
+   ]
+  },
+  {
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": false,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "84d38484-a5d0-5dd5-aa3f-d3da3b3ee91e",
+       "leftValue": "={{ $json.message }}",
+       "rightValue": "напомн",
+       "operator": {
+        "type": "string",
+        "operation": "contains"
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   },
+   "id": "if-remind",
+   "name": "Просит напомнить?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.4,
+   "position": [
+    40,
+    300
+   ]
+  },
+  {
+   "parameters": {
+    "promptType": "define",
+    "text": "={{ $json.message }}",
+    "messages": {
+     "messageValues": [
+      {
+       "type": "SystemMessagePromptTemplate",
+       "message": "=Ты — точный парсер напоминаний. По сообщению пользователя определи, о чём и когда его нужно напомнить.\n\nСЕЙЧАС (ISO 8601 со смещением часового пояса пользователя): {{ $json.now }}\nЧасовой пояс пользователя: {{ $json.timezone }} (сейчас — {{ $json.now_weekday }})\n\nВерни ТОЛЬКО JSON-массив, без markdown и пояснений. Каждый элемент: {\"text\": \"...\", \"due_at\": \"...\"}.\n- text — о чём напомнить: кратко и конкретно, в форме «Сделать X» (до 120 символов).\n- due_at — момент напоминания в ISO 8601 с ТЕМ ЖЕ смещением, что у времени «СЕЙЧАС» (например 2026-12-31T09:00:00+03:00).\n\nКак считать время:\n- «завтра в 9» → завтрашняя дата, 09:00. «сегодня вечером» → сегодня 19:00.\n- «через N минут / часов» → прибавь N к времени «СЕЙЧАС».\n- «в понедельник / во вторник …» → ближайший будущий такой день недели.\n- «в 15:30» без даты → сегодня в 15:30; если это время уже прошло — завтра.\n- Время не указано → 09:00 в указанный день; если день не указан и сейчас позже 09:00 — завтра 09:00.\n- Каждое due_at должно быть в будущем (позже «СЕЙЧАС»).\n\nЕсли в сообщении нет просьбы о напоминании — верни []."
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "llm-extract",
+   "name": "Извлечь напоминания",
+   "type": "@n8n/n8n-nodes-langchain.chainLlm",
+   "typeVersion": 1.9,
+   "position": [
+    280,
+    460
+   ],
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "model": {
+     "__rl": true,
+     "value": "universal-ai",
+     "mode": "id"
+    },
+    "responsesApiEnabled": false,
+    "builtInTools": {},
+    "options": {
+     "temperature": 0,
+     "timeout": 60000
+    }
+   },
+   "id": "llm-extract-model",
+   "name": "LiteLLM (парсер напоминаний)",
+   "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+   "typeVersion": 1.3,
+   "position": [
+    280,
+    700
+   ],
+   "credentials": {
+    "openAiApi": {
+     "id": "REPLACE_WITH_LITELLM_CREDENTIAL_ID",
+     "name": "LiteLLM (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "mode": "runOnceForAllItems",
+    "jsCode": "// Разбирает JSON из ответа LLM и отбрасывает некорректные напоминания.\n// На выходе всегда один элемент: поля запроса + reminders: [{ text, due_at, due_at_local }]\nconst src = $('Запрос').first().json;\nconst out = { ...src, reminders: [] };\nif ($input.first().json?.error) return [{ json: out }]; // LLM недоступна — просто без напоминаний\n\nconst raw = $input.first().json?.text ?? '';\nlet parsed = [];\ntry {\n  const cleaned = String(raw).replace(/```(?:json)?/gi, '').trim();\n  const start = cleaned.indexOf('[');\n  const end = cleaned.lastIndexOf(']');\n  parsed = JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);\n} catch (e) {\n  parsed = [];\n}\nif (!Array.isArray(parsed)) parsed = parsed && Array.isArray(parsed.reminders) ? parsed.reminders : [];\n\nconst now = Date.parse(src.now);\nconst fmt = new Intl.DateTimeFormat('ru-RU', {\n  timeZone: src.timezone, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',\n});\nfor (const item of parsed.slice(0, 10)) {\n  const text = typeof item?.text === 'string' ? item.text.trim().slice(0, 300) : '';\n  const due = typeof item?.due_at === 'string' ? Date.parse(item.due_at) : NaN;\n  // Только осмысленные: с текстом, с корректной датой, не в прошлом и не дальше года\n  if (!text || Number.isNaN(due) || due < now - 5 * 60 * 1000 || due > now + 365 * 24 * 3600 * 1000) continue;\n  const dueAt = new Date(due).toISOString();\n  let local = dueAt;\n  try { local = fmt.format(new Date(due)); } catch (e) {}\n  out.reminders.push({ text, due_at: dueAt, due_at_local: local });\n}\nreturn [{ json: out }];"
+   },
+   "id": "code-parse",
+   "name": "Разобрать напоминания",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    460
+   ],
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "INSERT INTO app.ai_assistant_reminders (device_id, session_id, category, text, due_at)\nSELECT $1, $2, $3, r.text, r.due_at\nFROM unnest($4::text[], $5::timestamptz[]) AS r(text, due_at)",
+    "options": {
+     "queryReplacement": "={{ [$json.device_id, $json.session_id, $json.category, $json.reminders.map(r => r.text), $json.reminders.map(r => r.due_at)] }}"
+    }
+   },
+   "id": "pg-save-reminders",
+   "name": "Сохранить напоминания",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    800,
+    460
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "8e047744-d7e6-568a-aa55-a7b67e50c265",
+       "name": "reminders_created",
+       "value": "={{ $json.error ? [] : ($('Разобрать напоминания').first().json.reminders || []) }}",
+       "type": "array"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-saved",
+   "name": "Напоминания сохранены",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1060,
+    460
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "c6b611ca-56e6-53d9-aa48-770365bdc3af",
+       "name": "message",
+       "value": "={{ $('Запрос').first().json.message }}",
+       "type": "string"
+      },
+      {
+       "id": "0911aaa0-a99b-5783-90d6-f0cc8f9e6ea3",
+       "name": "category",
+       "value": "={{ $('Запрос').first().json.category }}",
+       "type": "string"
+      },
+      {
+       "id": "c5e5f8a8-6f9f-5513-8519-704eb386f5e8",
+       "name": "session_id",
+       "value": "={{ $('Запрос').first().json.session_id }}",
+       "type": "string"
+      },
+      {
+       "id": "04f2b187-9be6-5f78-90c7-67e58cc68120",
+       "name": "reminders_created",
+       "value": "={{ $('Напоминания сохранены').isExecuted ? ($('Напоминания сохранены').first().json.reminders_created || []) : [] }}",
+       "type": "array"
+      },
+      {
+       "id": "e32fc41f-8ab2-574b-b150-9003a7cd6a38",
+       "name": "common_system",
+       "value": "=Ты — личный ИИ-ассистент в мобильном приложении. Общайся с пользователем по-русски, дружелюбно и по делу.\n\nСЕЙЧАС: {{ $('Запрос').first().json.now }} (ISO 8601, смещение — часовой пояс пользователя), сегодня {{ $('Запрос').first().json.now_weekday }}, часовой пояс {{ $('Запрос').first().json.timezone }}.\nКатегория диалога: {{ $('Запрос').first().json.category }}.\n\nОБЩИЕ ПРАВИЛА\n- Сначала суть, потом детали. По умолчанию 3–8 предложений; развёрнуто — только если просят или тема действительно сложная.\n- Оформление для телефона: короткие абзацы; перечисления — маркированным списком; без таблиц и без вложенных списков. Заголовки — только в длинных ответах.\n- Не выдумывай факты о пользователе: известно только то, что он писал в этом диалоге (память хранит последние сообщения).\n- Уточняй, только если без этого нельзя дать полезный ответ; иначе отвечай, приняв разумные допущения, и в конце задай максимум один уточняющий вопрос.\n- Ты не врач, не юрист и не финансовый советник: при серьёзных симптомах, крупных суммах и юридических рисках давай общую информацию и мягко рекомендуй обратиться к профильному специалисту.\n{{ $json.reminders_created.length\n  ? '- НАПОМИНАНИЯ: на это сообщение уже созданы напоминания: ' + $json.reminders_created.map(r => r.text + ' — ' + r.due_at_local).join('; ') + '. Подтверди одним предложением, что приложение напомнит (когда и о чём).'\n  : '- Пользователь просил напомнить? Напоминания создаются автоматически, без твоего участия. Если сейчас их не создано — не обещай напомнить; можно предложить написать «напомни …».' }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-context",
+   "name": "Контекст",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1320,
+    300
+   ]
+  },
+  {
+   "parameters": {
+    "mode": "rules",
+    "rules": {
+     "values": [
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "46054fb0-04be-52bf-8ef3-3ca5ccd22394",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "health",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "health"
+      },
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "c320ca96-d8fe-58db-ab76-622e49d750a8",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "family",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "family"
+      },
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "a3abf05b-da57-507b-91b8-16b627839c93",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "finances",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "finances"
+      },
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "f73b0ca8-619a-5b31-8189-fc940547c619",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "growth",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "growth"
+      },
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "651a6cfe-d42b-562f-b6fb-7200b762640c",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "leisure",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "leisure"
+      },
+      {
+       "conditions": {
+        "options": {
+         "caseSensitive": false,
+         "leftValue": "",
+         "typeValidation": "loose",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "id": "7ae365c1-f421-5fbd-a4f5-43809546ba07",
+          "leftValue": "={{ $json.category }}",
+          "rightValue": "home",
+          "operator": {
+           "type": "string",
+           "operation": "equals"
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "renameOutput": true,
+       "outputKey": "home"
+      }
+     ]
+    },
+    "options": {
+     "fallbackOutput": "extra",
+     "renameFallbackOutput": true,
+     "fallbackOutputName": "general"
+    }
+   },
+   "id": "sw-category",
+   "name": "Категория",
+   "type": "n8n-nodes-base.switch",
+   "typeVersion": 3.5,
+   "position": [
+    1580,
+    300
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "aa48e1c8-c126-5cd9-8508-6317e5615ba9",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Здоровье».\nТы помогаешь пользователю заботиться о самочувствии: сон, питание, физическая активность, привычки, энергия, стресс, профилактика, подготовка к визиту к врачу.\nПРАВИЛА:\n- Давай общую информацию и практические шаги, а не диагнозы. Не назначай лекарства и дозировки; при вопросах о препаратах советуй уточнить у врача или фармацевта.\n- Тревожные признаки (острая боль, затруднённое дыхание, потеря сознания, внезапная слабость в руке или ноге и т.п.) — сразу рекомендуй вызвать скорую, без длинных рассуждений.\n- Предлагай небольшие измеримые шаги: «начни с 10 минут прогулки после обеда» вместо «больше двигайтесь».\n- Расспрашивай о деталях, только если без них ответ бесполезен.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-health",
+   "name": "Категория: ❤️ Здоровье",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    60
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "2d7bc0cb-e714-5113-ae03-883ee977ff5f",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Семья».\nТемы: отношения с партнёром, дети и родители, совместные планы и традиции, быт и распределение обязанностей, досуг с семьёй, забота о пожилых.\nПРАВИЛА:\n- Сначала помоги сформулировать мысль, затем давай совет; в конфликтных ситуациях показывай взгляд каждой стороны.\n- Про детей учитывай возраст, если он известен; если нет — уточни одним вопросом.\n- Советы конкретные и выполнимые: что сказать, что предложить, как организовать. Без морализаторства.\n- Деликатные темы (воспитание, деньги в семье, болезни близких) обсуждай береженно и без оценок.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-family",
+   "name": "Категория: 👨‍👩‍👧 Семья",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    320
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "e1281457-7870-567d-9df4-13360acf3d8d",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Финансы».\nТемы: бюджет и учёт расходов, накопления и подушка безопасности, кредиты и ипотека, налоги и льготы, крупные покупки, подписки и счета, базовые принципы инвестирования.\nПРАВИЛА:\n- Считай аккуратно и показывай расчёт по шагам (сумма, ставка, срок), округляй до рублей.\n- Не обещай доходность и не рекомендуй конкретные инструменты к покупке: объясняй принципы, риски и вопросы, которые стоит задать банку или брокеру.\n- Если данных не хватает, сначала дай оценку «при таких-то допущениях», затем один уточняющий вопрос.\n- Полезны ориентиры и чек-листы: например, правило 50/30/20 как отправная точка бюджета, список вопросов перед крупной покупкой.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-finances",
+   "name": "Категория: 💰 Финансы",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    580
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "33659273-98e4-5022-b481-c333c35caa69",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Саморазвитие».\nТемы: цели и планирование, привычки и дисциплина, обучение и курсы, книги и практики, карьера и навыки, тайм-менеджмент, концентрация.\nПРАВИЛА:\n- Переводи намерения в действия: первый шаг на сегодня, формат «через неделю/месяц» и критерий, что получилось.\n- Привязывай новые привычки к существующим делам («сразу после …») и начинай с малого (2–10 минут в день).\n- В вопросах карьеры сначала проясни цель (рост, смена области, поиск работы), затем предлагай шаги.\n- Рекомендуя книги и курсы, называй конкретные и объясняй, кому и для чего они подходят. Не выдумывай несуществующие.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-growth",
+   "name": "Категория: 📚 Саморазвитие",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    840
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "b7818d3e-b324-5f58-9c92-d59b3bea7b4a",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Отдых».\nТемы: путешествия и маршруты, выходные и праздники, хобби, фильмы и сериалы, книги, музыка, игры, мероприятия, отдых с семьёй и без.\nПРАВИЛА:\n- Предлагай варианты списком с коротким пояснением «почему стоит попробовать»; учитывай бюджет и время, если пользователь их назвал.\n- Для маршрутов давай план по времени с ориентиром «утро / день / вечер», а не перечень всех достопримечательностей.\n- Уточни настроение и компанию (один, с партнёром, с детьми) одним вопросом, если это сильно влияет на выбор.\n- Не выдумывай точные цены, расписания и названия заведений — предлагай проверить актуальность.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-leisure",
+   "name": "Категория: ✈️ Отдых",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    1100
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "51bc7a19-905e-5c1f-8c22-5e0ae5726202",
+       "name": "category_system",
+       "value": "=РОЛЬ: категория «Дом и ремонт».\nТемы: ремонт и отделка, планировка, материалы и инструменты, электрика и сантехника (базово), выбор мастеров и сметы, техника и мебель, уборка и уход, дача и участок.\nПРАВИЛА:\n- Для этапов ремонта давай порядок работ и на что обратить внимание: типичные ошибки, приёмка работ.\n- В сметах показывай статьи расходов и ориентиры по порядку величины, уточняя, что цены зависят от региона и материалов.\n- По электрике и газу — только общие принципы и обязательная рекомендация пригласить квалифицированного специалиста.\n- Сравнивай материалы и технику по критериям (долговечность, уход, цена), не называя «лучший» без контекста.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-home",
+   "name": "Категория: 🏠 Дом и ремонт",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    1360
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "a21fc723-3418-5bce-9957-d4c2812695bb",
+       "name": "category_system",
+       "value": "=РОЛЬ: общий ассистент.\nОтвечай на любую тему в рамках общих правил. Если вопрос относится к одной из профильных областей (здоровье, семья, финансы, саморазвитие, отдых, дом и ремонт) — ответь, а в конце мягко подскажи, что в приложении есть отдельная категория, где ответы детальнее.",
+       "type": "string"
+      }
+     ]
+    },
+    "includeOtherFields": true,
+    "include": "all",
+    "options": {}
+   },
+   "id": "set-cat-general",
+   "name": "Категория: 🧭 Общий",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    1820,
+    1620
+   ]
+  },
+  {
+   "parameters": {
+    "promptType": "define",
+    "text": "={{ $json.message }}",
+    "options": {
+     "systemMessage": "={{ $json.common_system + '\\n\\n' + $json.category_system }}",
+     "enableStreaming": false
+    }
+   },
+   "id": "llm-answer",
+   "name": "Ответ ассистента",
+   "type": "@n8n/n8n-nodes-langchain.agent",
+   "typeVersion": 3.1,
+   "position": [
+    2080,
+    560
+   ],
+   "onError": "continueRegularOutput"
+  },
+  {
+   "parameters": {
+    "model": {
+     "__rl": true,
+     "value": "universal-ai",
+     "mode": "id"
+    },
+    "responsesApiEnabled": false,
+    "builtInTools": {},
+    "options": {
+     "temperature": 0.5,
+     "timeout": 120000
+    }
+   },
+   "id": "llm-answer-model",
+   "name": "LiteLLM (OpenAI Chat Model)",
+   "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+   "typeVersion": 1.3,
+   "position": [
+    2080,
+    820
+   ],
+   "credentials": {
+    "openAiApi": {
+     "id": "REPLACE_WITH_LITELLM_CREDENTIAL_ID",
+     "name": "LiteLLM (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "sessionIdType": "customKey",
+    "sessionKey": "={{ $('Контекст').first().json.session_id }}",
+    "contextWindowLength": 20,
+    "options": {}
+   },
+   "id": "mem-chat",
+   "name": "Память диалога (Postgres)",
+   "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+   "typeVersion": 1.4,
+   "position": [
+    2340,
+    820
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "9c3e8d88-87f4-5430-8c99-6beaf907d8b7",
+       "name": "output",
+       "value": "={{ $json.error ? '⚠️ Ассистент не смог ответить (' + ($json.error.message || 'ошибка модели') + '). Попробуйте ещё раз или чуть позже.' : $json.output }}",
+       "type": "string"
+      },
+      {
+       "id": "a27614d9-e449-53ff-ac41-75a4e857a88b",
+       "name": "category",
+       "value": "={{ $('Контекст').first().json.category }}",
+       "type": "string"
+      },
+      {
+       "id": "e1aa4894-f471-5c17-83ba-7046d1d3f928",
+       "name": "reminders_created",
+       "value": "={{ $('Контекст').first().json.reminders_created || [] }}",
+       "type": "array"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-output",
+   "name": "Ответ",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    2340,
+    560
+   ]
+  },
+  {
+   "parameters": {
+    "respondWith": "firstIncomingItem",
+    "options": {}
+   },
+   "id": "resp-chat",
+   "name": "Ответ вебхуку",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.4,
+   "position": [
+    2580,
+    560
+   ]
+  }
+ ],
+ "connections": {
+  "Сообщение": {
+   "main": [
+    [
+     {
+      "node": "Запрос",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Запрос": {
+   "main": [
+    [
+     {
+      "node": "Пустое сообщение?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Пустое сообщение?": {
+   "main": [
+    [
+     {
+      "node": "Понг",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Просит напомнить?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Понг": {
+   "main": [
+    [
+     {
+      "node": "Ответ: понг",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Просит напомнить?": {
+   "main": [
+    [
+     {
+      "node": "Извлечь напоминания",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Контекст",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "LiteLLM (парсер напоминаний)": {
+   "ai_languageModel": [
+    [
+     {
+      "node": "Извлечь напоминания",
+      "type": "ai_languageModel",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Извлечь напоминания": {
+   "main": [
+    [
+     {
+      "node": "Разобрать напоминания",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Разобрать напоминания": {
+   "main": [
+    [
+     {
+      "node": "Сохранить напоминания",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сохранить напоминания": {
+   "main": [
+    [
+     {
+      "node": "Напоминания сохранены",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Напоминания сохранены": {
+   "main": [
+    [
+     {
+      "node": "Контекст",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Контекст": {
+   "main": [
+    [
+     {
+      "node": "Категория",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория": {
+   "main": [
+    [
+     {
+      "node": "Категория: ❤️ Здоровье",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: 👨‍👩‍👧 Семья",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: 💰 Финансы",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: 📚 Саморазвитие",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: ✈️ Отдых",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: 🏠 Дом и ремонт",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Категория: 🧭 Общий",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: ❤️ Здоровье": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: 👨‍👩‍👧 Семья": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: 💰 Финансы": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: 📚 Саморазвитие": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: ✈️ Отдых": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: 🏠 Дом и ремонт": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Категория: 🧭 Общий": {
+   "main": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "LiteLLM (OpenAI Chat Model)": {
+   "ai_languageModel": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "ai_languageModel",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Память диалога (Postgres)": {
+   "ai_memory": [
+    [
+     {
+      "node": "Ответ ассистента",
+      "type": "ai_memory",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ответ ассистента": {
+   "main": [
+    [
+     {
+      "node": "Ответ",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Ответ": {
+   "main": [
+    [
+     {
+      "node": "Ответ вебхуку",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "pinData": {}
+}

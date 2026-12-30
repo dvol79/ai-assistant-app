@@ -1,0 +1,32 @@
+# Зависимости и артефакты сборки
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+*.tsbuildinfo
+
+# Нативные проекты — генерируются `npx expo prebuild`; в репозиторий не коммитим (CNG)
+android/
+ios/
+
+# Секреты: реальный .env не коммитим; EXPO_PUBLIC_* попадают в бандл как есть
+.env
+.env.*
+!.env.example
+
+# Firebase / подписи. google-services.json намеренно НЕ игнорируется: EAS Build должен получить
+# его для push (по документации Expo файл содержит только публичные идентификаторы проекта)
+*.keystore
+*.jks
+*.p8
+*.p12
+*service-account*.json
+*credentials*.json
+
+# Прочее
+.DS_Store
+*.log
+coverage/
+.idea/
+.vscode/

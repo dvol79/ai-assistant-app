@@ -1,0 +1,162 @@
+{
+ "name": "AI-ассистент — Тест push",
+ "active": false,
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## AI-ассистент — Тест push\n\nРучная проверка цепочки: приложение зарегистрировало токен → этот workflow шлёт push на все устройства из `app.ai_assistant_devices`.\n\n1. Откройте приложение на телефоне (разрешите уведомления) — токен появится в таблице.\n2. Нажмите **Execute workflow**. Через несколько секунд придёт уведомление; тап по нему открывает чат категории из поля «Категория» (health, family, finances, growth, leisure, home, general).\n\nШаблон для своих уведомлений: замените Manual Trigger на Schedule Trigger (или Webhook), а ноду «Текст» — на генерацию текста (пример — workflow «Утреннее сообщение»).",
+    "height": 300,
+    "width": 760,
+    "color": 5
+   },
+   "id": "note-test",
+   "name": "Как пользоваться",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -640,
+    -360
+   ]
+  },
+  {
+   "parameters": {},
+   "id": "trig-test",
+   "name": "Запуск",
+   "type": "n8n-nodes-base.manualTrigger",
+   "typeVersion": 1,
+   "position": [
+    -640,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "3f494705-83ec-5cf8-afff-e4328d73998a",
+       "name": "title",
+       "value": "👋 Проверка связи",
+       "type": "string"
+      },
+      {
+       "id": "8fc66d76-a5c0-5866-9738-906334e15013",
+       "name": "body",
+       "value": "Push из n8n работает! Это сообщение отправлено workflow «Тест push».",
+       "type": "string"
+      },
+      {
+       "id": "5c3ecee0-fc7a-5bb6-a07b-20c8cc3fee29",
+       "name": "category",
+       "value": "general",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-text",
+   "name": "Текст",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    -400,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT expo_push_token FROM app.ai_assistant_devices\nWHERE expo_push_token IS NOT NULL\nORDER BY last_seen_at DESC",
+    "options": {}
+   },
+   "id": "pg-devices",
+   "name": "Устройства",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    -160,
+    200
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "https://exp.host/--/api/v2/push/send",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "Content-Type",
+       "value": "application/json"
+      },
+      {
+       "name": "Accept",
+       "value": "application/json"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({\n  to: $json.expo_push_token,\n  title: $('Текст').first().json.title,\n  body: $('Текст').first().json.body,\n  channelId: 'general',\n  priority: 'high',\n  ttl: 3600,\n  data: {\n    type: 'test',\n    title: $('Текст').first().json.title,\n    body: $('Текст').first().json.body,\n    category: $('Текст').first().json.category || 'general',\n    url: 'aiassistant://chat/' + ($('Текст').first().json.category || 'general'),\n  },\n}) }}",
+    "options": {
+     "timeout": 15000
+    }
+   },
+   "id": "http-test-push",
+   "name": "Отправить push",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.5,
+   "position": [
+    80,
+    200
+   ],
+   "onError": "continueRegularOutput"
+  }
+ ],
+ "connections": {
+  "Запуск": {
+   "main": [
+    [
+     {
+      "node": "Текст",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Текст": {
+   "main": [
+    [
+     {
+      "node": "Устройства",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Устройства": {
+   "main": [
+    [
+     {
+      "node": "Отправить push",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "pinData": {}
+}

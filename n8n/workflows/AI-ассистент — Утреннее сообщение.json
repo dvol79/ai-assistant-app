@@ -1,0 +1,235 @@
+{
+ "name": "AI-ассистент — Утреннее сообщение",
+ "active": false,
+ "nodes": [
+  {
+   "parameters": {
+    "content": "## AI-ассистент — Утреннее сообщение (пример, выключен)\n\nПример «удалённого push из n8n»: каждый день в 08:00 LLM пишет короткое утреннее сообщение (2–3 предложения: план дня, напоминание о привычках), и оно уходит на все зарегистрированные устройства.\n\nВключите переключатель Active, когда приложение зарегистрирует токен. Время — в ноде «Каждый день 08:00» (часовой пояс — из `GENERIC_TIMEZONE` n8n). Credentials: «LiteLLM (n8n stack)», «Postgres (n8n stack)».",
+    "height": 300,
+    "width": 760,
+    "color": 5
+   },
+   "id": "note-morning",
+   "name": "Как пользоваться",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    -640,
+    -360
+   ]
+  },
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "days",
+       "daysInterval": 1,
+       "triggerAtHour": 8,
+       "triggerAtMinute": 0
+      }
+     ]
+    }
+   },
+   "id": "trig-morning",
+   "name": "Каждый день 08:00",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.4,
+   "position": [
+    -640,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "8fd20992-bb26-5c87-82ac-33ce1e234485",
+       "name": "today",
+       "value": "={{ $now.setLocale('ru').toFormat('cccc, d MMMM') }}",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "set-today",
+   "name": "Сегодня",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.5,
+   "position": [
+    -400,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "promptType": "define",
+    "text": "Напиши утреннее сообщение для личного ассистента в мобильном приложении.",
+    "messages": {
+     "messageValues": [
+      {
+       "type": "SystemMessagePromptTemplate",
+       "message": "=Ты — личный ассистент. Напиши короткое утреннее сообщение пользователю: 2–3 предложения, по-русски, тепло и по делу, без эмодзи в середине текста (один в начале можно).\nСегодня: {{ $json.today }}.\nСодержание: дружелюбное приветствие, одна мысль, как начать день хорошо, и мягкое напоминание заглянуть в план/привычки. Не выдумывай конкретных дел пользователя."
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "llm-morning",
+   "name": "Утреннее сообщение",
+   "type": "@n8n/n8n-nodes-langchain.chainLlm",
+   "typeVersion": 1.9,
+   "position": [
+    -160,
+    200
+   ]
+  },
+  {
+   "parameters": {
+    "model": {
+     "__rl": true,
+     "value": "universal-ai",
+     "mode": "id"
+    },
+    "responsesApiEnabled": false,
+    "builtInTools": {},
+    "options": {
+     "temperature": 0.8,
+     "timeout": 120000
+    }
+   },
+   "id": "llm-morning-model",
+   "name": "LiteLLM (OpenAI Chat Model)",
+   "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+   "typeVersion": 1.3,
+   "position": [
+    -160,
+    460
+   ],
+   "credentials": {
+    "openAiApi": {
+     "id": "REPLACE_WITH_LITELLM_CREDENTIAL_ID",
+     "name": "LiteLLM (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "operation": "executeQuery",
+    "query": "SELECT expo_push_token FROM app.ai_assistant_devices\nWHERE expo_push_token IS NOT NULL\nORDER BY last_seen_at DESC",
+    "options": {}
+   },
+   "id": "pg-devices-morning",
+   "name": "Устройства",
+   "type": "n8n-nodes-base.postgres",
+   "typeVersion": 2.9,
+   "position": [
+    80,
+    200
+   ],
+   "credentials": {
+    "postgres": {
+     "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+     "name": "Postgres (n8n stack)"
+    }
+   }
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "https://exp.host/--/api/v2/push/send",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "Content-Type",
+       "value": "application/json"
+      },
+      {
+       "name": "Accept",
+       "value": "application/json"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({\n  to: $json.expo_push_token,\n  title: '☀️ Доброе утро',\n  body: $('Утреннее сообщение').first().json.text,\n  channelId: 'general',\n  priority: 'default',\n  ttl: 21600,\n  data: {\n    type: 'morning',\n    title: '☀️ Доброе утро',\n    body: $('Утреннее сообщение').first().json.text,\n    category: 'growth',\n    url: 'aiassistant://chat/growth',\n  },\n}) }}",
+    "options": {
+     "timeout": 15000
+    }
+   },
+   "id": "http-morning-push",
+   "name": "Отправить push",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.5,
+   "position": [
+    320,
+    200
+   ],
+   "onError": "continueRegularOutput"
+  }
+ ],
+ "connections": {
+  "Каждый день 08:00": {
+   "main": [
+    [
+     {
+      "node": "Сегодня",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Сегодня": {
+   "main": [
+    [
+     {
+      "node": "Утреннее сообщение",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "LiteLLM (OpenAI Chat Model)": {
+   "ai_languageModel": [
+    [
+     {
+      "node": "Утреннее сообщение",
+      "type": "ai_languageModel",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Утреннее сообщение": {
+   "main": [
+    [
+     {
+      "node": "Устройства",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Устройства": {
+   "main": [
+    [
+     {
+      "node": "Отправить push",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "pinData": {}
+}
